@@ -1,6 +1,6 @@
 # Installation
 
-**Requirements:** Windows 11 x64 with supported modern context-menu extensions; installed or portable [PeaZip](https://peazip.github.io/). Tested with Windows 11 26H2 and PeaZip 11.4.0.
+**Requirements:** Windows 11 x64 with supported modern context-menu extensions; installed or portable [PeaZip](https://peazip.github.io/). Tested with Windows 11 26H2, PeaZip 11.4.0 and PeaZip 11.5.0.
 
 1. Download the Windows installer from [GitHub Releases](https://github.com/FeroBoh/peazip-modern-shell-extension/releases).
 2. Run the setup EXE as your normal Windows user. It installs the companion for that account.
