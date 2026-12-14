@@ -23,7 +23,13 @@ Independent project for [PeaZip](https://peazip.github.io/); PeaZip is installed
 | --- | --- |
 | ![Configure Menu](screenshots/Configure_menu_1.png) | ![Simple Command Editor](screenshots/Simple_Command_editor.png) |
 
-[**Advanced Task Editor – video demo (MP4)**](screenshots/Advanced_task_editor_example.mp4)
+[**Advanced Task Editor – video demo (MP4)**]
+
+Create custom compression tasks from PeaZip Console commands.
+
+https://github.com/user-attachments/assets/1fe1e5a4-7e7e-468d-874d-379a9b02f2ae
+
+
 
 ## Install
 
