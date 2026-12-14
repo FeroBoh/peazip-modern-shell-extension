@@ -12,6 +12,9 @@
 #include <vector>
 #include <cwchar>
 #include <algorithm>
+#include "CustomCommands.h"
+#include "PeaZipIconCatalog.h"
+#include "TaskSelection.h"
 
 #pragma comment(lib, "Ole32.lib")
 #pragma comment(lib, "Shell32.lib")
@@ -82,8 +85,15 @@ static bool IsCommandShown(CommandId id) {
 // Stable REG_SZ serialization, shared with PeaZipMenuConfig.exe.
 // Unknown/duplicate keys are discarded, missing keys appended in classic order.
 // This makes the configuration forward/backward-compatible with v1.1.x.
-static std::vector<CommandId> OrderedChildren() {
-    std::vector<CommandId> result;
+struct MenuEntry {
+    CommandId id = CommandId::Root;
+    bool custom = false;
+    pmcustom::Item definition;
+};
+static bool Shown(const MenuEntry& e) { return e.custom ? e.definition.enabled : IsCommandShown(e.id); }
+static std::vector<MenuEntry> OrderedChildren() {
+    std::vector<MenuEntry> result;
+    const auto custom = pmcustom::Load();
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\PeaZipModernMenu", 0,
                       KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
@@ -102,11 +112,22 @@ static std::vector<CommandId> OrderedChildren() {
                     size_t end = str.find(L';', begin);
                     if (end == std::wstring::npos) end = str.size();
                     const auto token = str.substr(begin, end - begin);
+                    bool handled=false;
                     for (const auto& spec : kSpecs) {
-                        if (token == spec.key &&
-                            std::find(result.begin(), result.end(), spec.id) == result.end()) {
-                            result.push_back(spec.id);
-                            break;
+                        if (token == spec.key) {
+                            bool duplicate=false;
+                            for (const auto& e: result) if (!e.custom && e.id==spec.id) duplicate=true;
+                            if (!duplicate) result.push_back({spec.id, false, {}});
+                            handled=true; break;
+                        }
+                    }
+                    if (!handled && pmcustom::IsToken(token)) {
+                        const auto* entry=pmcustom::Find(custom,token.substr(7));
+                        if (entry) {
+                            bool duplicate=false;
+                            for (const auto& e:result)
+                                if (e.custom && _wcsicmp(e.definition.id.c_str(),entry->id.c_str())==0) duplicate=true;
+                            if (!duplicate) result.push_back({CommandId::Root,true,*entry});
                         }
                     }
                     if (end == str.size()) break;
@@ -117,8 +138,14 @@ static std::vector<CommandId> OrderedChildren() {
         RegCloseKey(key);
     }
     for (auto id : kChildren) {
-        if (std::find(result.begin(), result.end(), id) == result.end())
-            result.push_back(id);
+        bool found=false;
+        for (const auto& e:result) if (!e.custom && e.id==id) found=true;
+        if (!found) result.push_back({id,false,{}});
+    }
+    for (const auto& c:custom) {
+        bool found=false;
+        for (const auto& e:result) if (e.custom && _wcsicmp(e.definition.id.c_str(),c.id.c_str())==0) found=true;
+        if (!found) result.push_back({CommandId::Root,true,c});
     }
     return result;
 }
@@ -134,14 +161,16 @@ static int CommandGroup(CommandId id) noexcept {
     if (id == CommandId::OpenAsArchive || id == CommandId::BrowsePath) return 1;
     return 0;
 }
-static bool IsNewGroup(CommandId id) {
+static bool IsNewGroup(const MenuEntry& entry) {
     if (GetDwordConfig(L"Software\\PeaZipModernMenu", L"ShowSeparators", 1) == 0)
         return false;
     int priorGroup = -1;
-    for (auto current : OrderedChildren()) {
-        if (!IsCommandShown(current)) continue;
-        const int group = CommandGroup(current);
-        if (current == id) return priorGroup >= 0 && priorGroup != group;
+    for (const auto& current : OrderedChildren()) {
+        if (!Shown(current)) continue;
+        const int group = current.custom ? 2 : CommandGroup(current.id);
+        if (current.custom == entry.custom &&
+            (current.custom ? current.definition.id == entry.definition.id : current.id == entry.id))
+            return priorGroup >= 0 && priorGroup != group;
         priorGroup = group;
     }
     return false;
@@ -311,7 +340,7 @@ static HRESULT GetExtractionState(IShellItemArray* items, EXPCMDSTATE* state) {
     return S_OK;
 }
 
-static HRESULT InvokePeaZip(CommandId id, IShellItemArray* selection) {
+static HRESULT InvokePeaZip(CommandId id, IShellItemArray* selection, const pmcustom::Item* custom=nullptr) {
     std::vector<std::wstring> paths;
     HRESULT hr = ReadPaths(selection, paths);
     if (FAILED(hr)) return hr;
@@ -323,7 +352,14 @@ static HRESULT InvokePeaZip(CommandId id, IShellItemArray* selection) {
         return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
     }
     std::vector<std::wstring> args;
-    switch (id) {
+    if (custom) {
+        // Only launch peazip.exe, never cmd.exe, PowerShell or a user-supplied executable.
+        // A Simple command passes exactly one PeaZip frontend switch followed
+        // by the current Explorer selection. Advanced 7z flags belong to Tasks.
+        if (custom->sw.empty() || custom->sw[0] != L'-' || custom->sw.find_first_of(L" \t\r\n\"") != std::wstring::npos)
+            return E_INVALIDARG;
+        args.push_back(custom->sw);
+    } else switch (id) {
         // The COM menu supplies the entire multi-selection in ONE argv list.
         // PeaZip's -add2multi* switches are for registry-backed context menus
         // that aggregate independent single-item invocations via temporary files.
@@ -340,7 +376,7 @@ static HRESULT InvokePeaZip(CommandId id, IShellItemArray* selection) {
     case CommandId::Add7Z: args.push_back(L"-add27z"); break;
     case CommandId::AddZIP: args.push_back(L"-add2zip"); break;
     case CommandId::Encrypt7Z: args.push_back(L"-add2multi7zencrypt"); break;
-    case CommandId::Convert: args.push_back(L"-add2multiconvert"); break;
+    case CommandId::Convert: args.push_back(L"-add2convert"); break;
     case CommandId::HashTools: {
         // The upstream 11.4.0 Inno Setup menu calls PEA.EXE PEAUTILS 12 "%1".
         // Its multi-selection contract is not documented: disable this entry for
@@ -355,20 +391,25 @@ static HRESULT InvokePeaZip(CommandId id, IShellItemArray* selection) {
     }
     default: return E_INVALIDARG;
     }
-    // All paths are marshalled as a single process invocation; no shell expansion.
-    args.insert(args.end(), paths.begin(), paths.end());
-    std::wstring line = QuoteArgument(exe);
-    for (const auto& arg : args) {
-        line += L' ';
-        line += QuoteArgument(arg);
-        if (line.size() >= 32760) {
-            MessageBoxW(nullptr,
-                        L"The selection exceeds the Windows command-line length limit.",
-                        L"PeaZip Modern Menu", MB_OK | MB_ICONWARNING);
-            return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+    // Upstream PeaZip's Encrypt (7Z) context-menu verb uses the registry-only
+    // -add2multi7zencrypt switch once per path ("%1", MultiSelectModel=player).
+    // A single call passing multiple paths archives only the first selected item.
+    // Preserve multi-selection aggregation verified on Windows 11.
+    // testing by the project maintainer. Never replace with undocumented
+    // -add27zencrypt or unencrypted -add27z.
+    auto launch = [&](const std::vector<std::wstring>& commandArgs) -> HRESULT {
+        std::wstring line = QuoteArgument(exe);
+        for (const auto& arg : commandArgs) {
+            line += L' ';
+            line += QuoteArgument(arg);
+            if (line.size() >= 32760) {
+                MessageBoxW(nullptr,
+                            L"The selection exceeds the Windows command-line length limit.",
+                            L"PeaZip Modern Menu", MB_OK | MB_ICONWARNING);
+                return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+            }
         }
-    }
-    std::vector<wchar_t> mutableLine(line.begin(), line.end());
+        std::vector<wchar_t> mutableLine(line.begin(), line.end());
     mutableLine.push_back(L'\0');
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -380,16 +421,63 @@ static HRESULT InvokePeaZip(CommandId id, IShellItemArray* selection) {
                     L"PeaZip Modern Menu", MB_OK | MB_ICONERROR);
         return HRESULT_FROM_WIN32(err);
     }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return S_OK;
+    };
+    if (!custom && id == CommandId::Encrypt7Z && paths.size() > 1) {
+        if (paths.size() > 128) return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+        for (const auto& path : paths) {
+            const HRESULT result=launch({L"-add2multi7zencrypt",path});
+            if (FAILED(result)) return result;
+        }
+        return S_OK;
+    }
+    args.insert(args.end(), paths.begin(), paths.end());
+    return launch(args);
+}
+
+// Shell extension only marshals the selection and starts a separate task runner;
+// it NEVER performs compression or opens configuration dialogs in Explorer.
+static HRESULT InvokeAdvancedTask(const pmcustom::Item& definition, IShellItemArray* selection) {
+    if (!definition.advanced || !definition.enabled || !pmcustom::ValidGuid(definition.id)) return E_INVALIDARG;
+    std::vector<std::wstring> paths;
+    HRESULT hr=ReadPaths(selection,paths);
+    if (FAILED(hr)) return hr;
+    HMODULE module=nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&g_active),&module) || !module) return E_FAIL;
+    wchar_t file[MAX_PATH]{};
+    if (!GetModuleFileNameW(module,file,MAX_PATH)) return HRESULT_FROM_WIN32(GetLastError());
+    const std::wstring runner=pmicons::DirectoryOf(file)+L"PeaZipTaskRunner.exe";
+    if (!IsRegularFile(runner)) {
+        MessageBoxW(nullptr,L"Advanced Task Runner was not found in the MSIX package.",
+                    L"PeaZip Modern Menu",MB_OK|MB_ICONERROR);
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    }
+    std::wstring handoff;
+    if(!pmselection::Write(paths,handoff)) return E_FAIL;
+    std::wstring line=QuoteArgument(runner)+L" "+QuoteArgument(definition.id)+L" "+QuoteArgument(handoff);
+    if(line.size()>=32760) {DeleteFileW(handoff.c_str());return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);}
+    std::vector<wchar_t> args(line.begin(),line.end());args.push_back(0);
+    STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
+    if(!CreateProcessW(runner.c_str(),args.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi)) {
+        auto error=GetLastError();DeleteFileW(handoff.c_str());return HRESULT_FROM_WIN32(error);
+    }
+    CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
     return S_OK;
 }
 
 class PeaZipCommand final : public IExplorerCommand {
     std::atomic<ULONG> refs_{1};
     CommandId id_;
+    bool custom_ = false;
+    pmcustom::Item definition_;
 public:
     explicit PeaZipCommand(CommandId id) : id_(id) { ++g_active; }
+    explicit PeaZipCommand(const MenuEntry& entry)
+        : id_(entry.id), custom_(entry.custom), definition_(entry.definition) { ++g_active; }
     ~PeaZipCommand() { --g_active; }
     STDMETHODIMP QueryInterface(REFIID iid, void** out) override {
         if (!out) return E_POINTER;
@@ -407,7 +495,7 @@ public:
         return n;
     }
     STDMETHODIMP GetTitle(IShellItemArray*, LPWSTR* title) override {
-        return DupString(GetLabel(id_), title);
+        return DupString(custom_ ? definition_.name : GetLabel(id_), title);
     }
     STDMETHODIMP GetIcon(IShellItemArray*, LPWSTR* icon) override {
         if (!icon) return E_POINTER;
@@ -415,33 +503,49 @@ public:
         auto exe = LocatePeaZip();
         if (exe.empty()) return E_NOTIMPL;
         const auto* spec = SpecFor(id_);
-        if (spec && spec->icon >= 0) {
-            auto pos = exe.find_last_of(L"\\/");
-            if (pos != std::wstring::npos) {
-                auto icl = exe.substr(0, pos + 1) +
-                           L"res\\share\\icons\\peazip_seven.icl";
-                if (IsRegularFile(icl)) return DupString(icl + L"," +
-                                          std::to_wstring(spec->icon), icon);
+        int iconIndex = custom_ ? definition_.icon : (spec ? spec->icon : -1);
+        if (custom_ && iconIndex >= 32) {
+            HMODULE module=nullptr;
+            if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                   GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   reinterpret_cast<LPCWSTR>(&g_active), &module) && module) {
+                wchar_t dllPath[32768]{};
+                if (GetModuleFileNameW(module,dllPath,32768)) {
+                    const auto asset=pmicons::ArtworkPath(iconIndex,dllPath);
+                    if (!asset.empty()) return DupString(asset + L",0",icon);
+                }
             }
+        }
+        if (iconIndex >= 0 && iconIndex < 32) {
+            const auto dir=pmicons::DirectoryOf(exe);
+            const auto icl=dir + L"res\\share\\icons\\peazip_seven.icl";
+            if (IsRegularFile(icl)) return DupString(icl + L"," +
+                                      std::to_wstring(iconIndex), icon);
         }
         return DupString(exe + L",0", icon);
     }
     STDMETHODIMP GetToolTip(IShellItemArray*, LPWSTR* tooltip) override {
         if (!tooltip) return E_POINTER;
         *tooltip = nullptr;
+        if(custom_ && definition_.advanced)
+            return DupString(L"Advanced 7-Zip task using current Explorer selection. Configuration is stored per user.",tooltip);
         return E_NOTIMPL;
     }
     STDMETHODIMP GetCanonicalName(GUID* guid) override {
         if (!guid) return E_POINTER;
         *guid = CLSID_PeaZipMenu;
         // Stable distinct GUID for each submenu item, base GUID retained for root.
+        if (custom_) {
+            return CLSIDFromString(definition_.id.c_str(), guid);
+        }
         if (id_ != CommandId::Root) guid->Data1 += static_cast<DWORD>(id_);
         return S_OK;
     }
     STDMETHODIMP GetState(IShellItemArray* items, BOOL, EXPCMDSTATE* state) override {
         if (!state) return E_POINTER;
         *state = ECS_ENABLED;
-        if (id_ == CommandId::Root) return S_OK;
+        if (id_ == CommandId::Root && !custom_) return S_OK;
+        if (custom_) { if (!definition_.enabled) *state = ECS_HIDDEN; return S_OK; }
         if (!IsCommandShown(id_)) { *state = ECS_HIDDEN; return S_OK; }
         if (id_ == CommandId::HashTools && items) {
             DWORD count = 0;
@@ -453,14 +557,19 @@ public:
         return S_OK;
     }
     STDMETHODIMP Invoke(IShellItemArray* items, IBindCtx*) override {
-        if (id_ == CommandId::Root) return E_NOTIMPL;
+        if (id_ == CommandId::Root && !custom_) return E_NOTIMPL;
+        if (custom_) {
+            if (!definition_.enabled) return E_ACCESSDENIED;
+            if (definition_.advanced) return InvokeAdvancedTask(definition_,items);
+            return InvokePeaZip(id_,items,&definition_);
+        }
         if (!IsCommandShown(id_)) return E_ACCESSDENIED;
         return InvokePeaZip(id_, items);
     }
     STDMETHODIMP GetFlags(EXPCMDFLAGS* flags) override {
         if (!flags) return E_POINTER;
-        *flags = id_ == CommandId::Root ? ECF_HASSUBCOMMANDS :
-                 (IsNewGroup(id_) ? ECF_SEPARATORBEFORE : ECF_DEFAULT);
+        *flags = (id_ == CommandId::Root && !custom_) ? ECF_HASSUBCOMMANDS :
+                 (IsNewGroup({id_,custom_,definition_}) ? ECF_SEPARATORBEFORE : ECF_DEFAULT);
         return S_OK;
     }
     STDMETHODIMP EnumSubCommands(IEnumExplorerCommand** commands) override;
@@ -468,11 +577,11 @@ public:
 
 class PeaZipCommandEnumerator final : public IEnumExplorerCommand {
     std::atomic<ULONG> refs_{1};
-    std::vector<CommandId> ordered_;
+    std::vector<MenuEntry> ordered_;
     size_t next_ = 0;
 public:
     PeaZipCommandEnumerator() : ordered_(OrderedChildren()) { ++g_active; }
-    PeaZipCommandEnumerator(const std::vector<CommandId>& order, size_t index)
+    PeaZipCommandEnumerator(const std::vector<MenuEntry>& order, size_t index)
         : ordered_(order), next_(index) { ++g_active; }
     ~PeaZipCommandEnumerator() { --g_active; }
     STDMETHODIMP QueryInterface(REFIID iid, void** out) override {
@@ -496,9 +605,9 @@ public:
         for (ULONG i = 0; i < requested; ++i) out[i] = nullptr;
         ULONG got = 0;
         while (got < requested && next_ < ordered_.size()) {
-            CommandId id = ordered_[next_++];
-            if (!IsCommandShown(id)) continue;
-            auto* child = new (std::nothrow) PeaZipCommand(id);
+            const auto& entry = ordered_[next_++];
+            if (!Shown(entry)) continue;
+            auto* child = new (std::nothrow) PeaZipCommand(entry);
             if (!child) return E_OUTOFMEMORY;
             out[got++] = child;
         }
@@ -508,7 +617,7 @@ public:
     STDMETHODIMP Skip(ULONG count) override {
         ULONG skipped = 0;
         while (skipped < count && next_ < ordered_.size()) {
-            if (IsCommandShown(ordered_[next_])) ++skipped;
+            if (Shown(ordered_[next_])) ++skipped;
             ++next_;
         }
         return skipped == count ? S_OK : S_FALSE;

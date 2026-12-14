@@ -14,7 +14,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $root 'out'
 $stage = Join-Path $out 'stage'
 $obj = Join-Path $out 'obj'
-$version = '1.2.3.0'
+$version = '1.3.0.0'
 $pkg = Join-Path $out "PeaZip.ModernMenu.Community_${version}_x64.msix"
 
 function Need-Command([string]$name) {
@@ -36,6 +36,7 @@ if ($targetArchitecture -ne 'x64' -or
 }
 Write-Host "Verified x64 MSVC toolchain: $compiler"
 $makeappx = Need-Command 'makeappx.exe'
+$resourceCompiler = Need-Command 'rc.exe'
 if ($SignMode -ne 'Unsigned') { $signTool = Need-Command 'signtool.exe' }
 
 $communityCer = Join-Path $out 'PeaZipModernMenuCommunity.cer'
@@ -95,9 +96,19 @@ try {
     & $compiler /nologo /std:c++17 /W4 /O2 /MD /DUNICODE /D_UNICODE $stubSrc '/link' "/OUT:$stubExe" /MACHINE:X64 /SUBSYSTEM:WINDOWS
     if ($LASTEXITCODE -ne 0) { throw 'Failed to compile EXE stub.' }
     $configSrc = Join-Path $root 'src\PeaZipMenuConfig.cpp'
+    # Embed a real multi-resolution application icon into the configurator EXE.
+    $configRc = Join-Path $root 'src\PeaZipMenuConfig.rc'
+    $configRes = Join-Path $obj 'PeaZipMenuConfig.res'
+    $sourceInclude = Join-Path $root 'src'
+    & $resourceCompiler /nologo "/I$sourceInclude" "/fo$configRes" $configRc
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to compile configurator icon resource.' }
     $configExe = Join-Path $stage 'PeaZipMenuConfig.exe'
-    & $compiler /nologo /std:c++17 /utf-8 /W4 /EHsc /O2 /MD /DUNICODE /D_UNICODE $configSrc '/link' "/OUT:$configExe" /MACHINE:X64 /SUBSYSTEM:WINDOWS User32.lib Comctl32.lib Comdlg32.lib Shlwapi.lib Advapi32.lib Gdi32.lib
+    & $compiler /nologo /std:c++17 /utf-8 /W4 /EHsc /O2 /MD /DUNICODE /D_UNICODE $configSrc $configRes '/link' "/OUT:$configExe" /MACHINE:X64 /SUBSYSTEM:WINDOWS User32.lib Comctl32.lib Comdlg32.lib Shlwapi.lib Advapi32.lib Gdi32.lib Ole32.lib Shell32.lib
     if ($LASTEXITCODE -ne 0) { throw 'Failed to compile configuration GUI.' }
+    $runnerSrc = Join-Path $root 'src\PeaZipTaskRunner.cpp'
+    $runnerExe = Join-Path $stage 'PeaZipTaskRunner.exe'
+    & $compiler /nologo /std:c++17 /utf-8 /W4 /EHsc /O2 /MD /DUNICODE /D_UNICODE $runnerSrc '/link' "/OUT:$runnerExe" /MACHINE:X64 /SUBSYSTEM:WINDOWS User32.lib Comdlg32.lib Shell32.lib Ole32.lib Shlwapi.lib Advapi32.lib
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to compile Advanced Task Runner.' }
 } finally { Pop-Location }
 
 & $makeappx pack /d $stage /p $pkg /o

@@ -1,10 +1,10 @@
-; PeaZip Modern Shell Extension v1.2.3 minimal candidate (v1.2.2 installer baseline + English prompts)
+; PeaZip Modern Shell Extension v1.3.0
 ; Independent per-user companion. Does not bundle or modify PeaZip itself.
 ; MSIX registration occurs in PrepareToInstall, before Inno copies its files.
 #define MyName "PeaZip Modern Shell Extension - Community Companion"
-#define MyVersion "1.2.3"
+#define MyVersion "1.3.0"
 #define MyAppId "{{DE451A2C-E3B1-410D-AC5A-1FC0C683FA48}"
-#define MsixName "PeaZip.ModernMenu.Community_1.2.3.0_x64.msix"
+#define MsixName "PeaZip.ModernMenu.Community_1.3.0.0_x64.msix"
 ; Build-Inno.ps1 injects these two SHA-256 pins into the compiled EXE.
 ; They are NEVER read from the certificate or MSIX at installation time.
 #ifndef ExpectedCertSha256
@@ -18,6 +18,7 @@
 AppId={#MyAppId}
 AppName={#MyName}
 AppVersion={#MyVersion}
+AppVerName={#MyName} {#MyVersion}
 AppPublisher=Independent PeaZip Community Project
 DefaultDirName={localappdata}\Programs\PeaZip Modern Menu
 DefaultGroupName=PeaZip Modern Menu
@@ -30,7 +31,7 @@ Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\PeaZipMenuConfig.exe
 OutputDir=..\out\installer
-OutputBaseFilename=PeaZip-ModernMenu-Setup-v1.2.3
+OutputBaseFilename=PeaZip-ModernMenu-Setup-v1.3.0
 CloseApplications=yes
 RestartApplications=no
 ChangesAssociations=yes
@@ -47,6 +48,8 @@ Source: "..\out\PeaZipModernMenuCommunity.cer"; DestName: "Preinstall-Community.
 Source: "..\out\{#MsixName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\out\stage\AppxManifest.xml"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\out\stage\PeaZipMenuConfig.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\out\stage\PeaZipTaskRunner.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\out\stage\Assets\CustomIcons\*.ico"; DestDir: "{app}\Icons"; Flags: ignoreversion
 Source: "..\tools\Install-Companion.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\tools\Uninstall-Companion.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\tools\Trust-CompanionCertificate.ps1"; DestDir: "{app}"; Flags: ignoreversion

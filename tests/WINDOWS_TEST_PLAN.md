@@ -59,4 +59,4 @@ returns to the consent page, neither causes trust or MSIX changes. Also test den
 of the UAC elevation on a clean machine, and verify certificate ownership and
 cleanup after forced deployment failures. Never count an untested mode as passed.
 
-**All users mode is not implemented** (see `docs/ALL_USERS_DEPLOYMENT.md`).
+**All-users installation is not supported in this release.**

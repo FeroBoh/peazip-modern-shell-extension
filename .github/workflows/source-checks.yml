@@ -10,14 +10,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Offline regression checks
+      - name: v1.3.0 source regressions
         shell: bash
         run: |
-          python tests/test_structure.py
-          python tests/test_architecture_build.py
+          python tests/test_v130_core_structure.py
+          python tests/test_v130_command_catalog.py
+          python tests/test_v130_icon_cli_sync.py
+          python tests/test_v130_sfx_assets.py
+          python tests/test_v130_advanced_tasks.py
+          python tests/test_v130_simple_cleanup.py
+          python tests/test_v130_ui_refinement.py
+          python tests/test_v130_pzm2_import_dialog.py
+          python tests/test_v130_analyze_no_success_popup.py
+          g++ -std=c++17 -Wall -Wextra -Werror tests/advanced_model_test.cpp -o /tmp/pzm_advanced_test
+          /tmp/pzm_advanced_test
+          g++ -std=c++17 -Wall -Wextra -Werror tests/advanced_parser_regression.cpp -o /tmp/pzm_parser_test
+          /tmp/pzm_parser_test
           python tests/test_inno_preprocessor.py
-          python tests/test_maintenance_patch.py
-          python tests/test_community_distribution.py
           python tests/test_certificate_pinning.py
-          python tests/test_v123_minimal_baseline.py
           python tools/check_source_release.py
