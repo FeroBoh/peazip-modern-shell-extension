@@ -2,7 +2,7 @@
 
 **Community companion for the modern Windows 11 File Explorer context menu.**
 
-Independent project for [PeaZip](https://peazip.github.io/); PeaZip is installed separately. The extension supports Windows 11 x64 (tested on Windows 11 26H2) and installed or portable PeaZip 11.4.0.
+Independent project for [PeaZip](https://peazip.github.io/); PeaZip is installed separately. The extension supports Windows 11 x64 (tested on Windows 11 26H2) and installed or portable PeaZip 11.4.0 / 11.5.0.
 
 **Version:** 1.3.0
 
